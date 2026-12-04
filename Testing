@@ -1,0 +1,121 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Game Combiner</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101827;color:white;font-family:Arial,sans-serif;padding:25px}
+main{max-width:650px;margin:40px auto;background:#1c2a40;padding:25px;border-radius:20px}
+h1{color:#8bdcff}
+button{width:100%;padding:16px;border:0;border-radius:12px;background:#64cfff;color:#061521;font-weight:bold;font-size:17px;cursor:pointer}
+button:disabled{opacity:.5}
+#status{margin-top:18px;padding:15px;background:#101827;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>🎮 GitHub Game Combiner</h1>
+<p>Fetches your four game files, reconstructs the original game, and launches it.</p>
+<button id="start">COMBINE AND PLAY</button>
+<div id="status">Ready.</div>
+</main>
+<script>
+const BASE="https://raw.githubusercontent.com/seaweed1230/Repo/main/";
+const FILES=[
+ "game-part-001.js",
+ "game-part-002.js",
+ "game-part-003.js",
+ "game-part-004.js"
+];
+
+const status=document.getElementById("status");
+const start=document.getElementById("start");
+
+function update(message){status.textContent=message;}
+
+start.onclick=async()=>{
+ start.disabled=true;
+ let gameTab=window.open("about:blank","_blank");
+
+ try{
+  let encodedParts=[];
+
+  for(let i=0;i<FILES.length;i++){
+   update("Downloading "+FILES[i]+" ("+(i+1)+"/"+FILES.length+")...");
+
+   const response=await fetch(BASE+FILES[i]);
+   if(!response.ok)throw Error("HTTP "+response.status+" loading "+FILES[i]);
+
+   const source=await response.text();
+   const marker="window.GAME_PARTS["+i+"]";
+   const position=source.indexOf(marker);
+
+   if(position===-1)throw Error("Could not find game data in "+FILES[i]);
+
+   const equals=source.indexOf("=",position+marker.length);
+   const firstQuote=source.indexOf('"',equals+1);
+   const secondQuote=source.indexOf('"',firstQuote+1);
+
+   if(equals===-1||firstQuote===-1||secondQuote===-1)
+    throw Error("Invalid data format in "+FILES[i]);
+
+   encodedParts.push(source.slice(firstQuote+1,secondQuote));
+  }
+
+  update("Combining Base64 data...");
+
+  const fullBase64=encodedParts.join("");
+
+  update("Decoding game data...");
+
+  const compressedSize=Math.floor(fullBase64.length*3/4);
+  const compressed=new Uint8Array(compressedSize);
+
+  const BLOCK=32768;
+  let offset=0;
+
+  for(let i=0;i<fullBase64.length;i+=BLOCK){
+   const binary=atob(fullBase64.slice(i,Math.min(i+BLOCK,fullBase64.length)));
+   for(let j=0;j<binary.length;j++)compressed[offset++]=binary.charCodeAt(j);
+  }
+
+  const actualCompressed=compressed.subarray(0,offset);
+
+  if(actualCompressed[0]!==0x1f||actualCompressed[1]!==0x8b)
+   throw Error("Combined data is not a valid GZIP file. The chunks may be from different splitter runs.");
+
+  update("Decompressing game...");
+
+  const stream=new Blob([actualCompressed]).stream()
+   .pipeThrough(new DecompressionStream("gzip"));
+
+  const html=await new Response(stream).text();
+
+  update("Launching game...");
+
+  const gameBlob=new Blob([html],{type:"text/html"});
+  const gameURL=URL.createObjectURL(gameBlob);
+
+  if(gameTab){
+   gameTab.location.href=gameURL;
+  }else{
+   window.location.href=gameURL;
+  }
+
+  update("SUCCESS! Your game has been reconstructed.");
+
+ }catch(error){
+  update("ERROR:\n"+error.message);
+  if(gameTab){
+   gameTab.document.body.innerHTML="<h2>Game loading failed</h2><pre></pre>";
+   gameTab.document.querySelector("pre").textContent=error.message;
+  }
+  start.disabled=false;
+ }
+};
+</script>
+</body>
+</html>
